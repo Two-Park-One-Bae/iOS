@@ -47,8 +47,8 @@ public final class RemoteConfigService {
         // 시간당 서버 쿼터에 걸린다.
         //
         // 이 간격보다 빨리 반영되는 경로는 실시간 리스너뿐이다 — 그건 만료를 보지 않는다.
-        // 다만 리스너는 보장 장치가 아니므로(`startListening` 주석), **점검 모드가 최대 12시간
-        // 늦게 걸릴 수 있다**는 뜻이 된다.
+        // 다만 리스너는 보장 장치가 아니므로(`startListening` 주석), 앱을 계속 켜 둔 사용자에게는
+        // **점검 모드가 최대 12시간 늦게 걸릴 수 있다.** 앱을 새로 켜면 첫 fetch 가 이 간격을 무시한다(`fetchAndActivate`).
         //
         // 그 지연이 문제가 되면 이 값을 낮추는 것보다 **백엔드가 점검 시 503 + `MAINTENANCE_MODE`
         // 를 내려주고 앱이 그걸 받아 게이트를 띄우는** 편이 낫다. 즉시 반영되고 추가 요청이 없다.
@@ -65,11 +65,25 @@ public final class RemoteConfigService {
         ])
     }
 
+    /// 이번 실행에서 캐시를 무시한 fetch 가 한 번 성공했는지.
+    private var fetchedFreshThisLaunch = false
+
     /// 서버에서 최신 값을 받아 활성화한다. 실패해도 기존(또는 기본) 값이 유지된다.
+    ///
+    /// **앱을 켠 뒤 첫 호출은 캐시(12시간)를 무시하고 서버에서 받는다** (NM-652). 실시간 리스너가 죽어 있어도
+    /// "앱을 껐다 켜면 점검 모드·강제 업데이트가 반드시 반영된다"를 보장하는 마지막 수단이다.
+    /// 실행당 한 번이라 서버 쿼터에 닿지 않는다. 실패하면(오프라인 등) 다음 호출에서 다시 시도한다.
+    /// 그 뒤 포그라운드 복귀는 예전처럼 캐시 간격을 따르고, 그 사이 변경은 리스너가 맡는다.
     /// - Returns: 새 값이 적용됐으면 `true`.
     @discardableResult
     public func fetchAndActivate() async -> Bool {
         do {
+            guard fetchedFreshThisLaunch else {
+                guard try await remoteConfig.fetch(withExpirationDuration: 0) == .success else { return false }
+                fetchedFreshThisLaunch = true
+                try await remoteConfig.activate()
+                return true
+            }
             let status = try await remoteConfig.fetchAndActivate()
             return status == .successFetchedFromRemote || status == .successUsingPreFetchedData
         } catch {
