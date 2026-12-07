@@ -49,7 +49,7 @@ doctor:
 	@xcrun simctl list devices available | grep -q 'iPhone 16 ' && echo "✅ iPhone 16 시뮬레이터" || echo "❌ iPhone 16 시뮬 없음 — 'xcrun simctl create' 필요"
 	@test -f "$(SECRETS)/api_key.json" && echo "✅ ASC API 키" || echo "❌ $(SECRETS)/api_key.json 없음"
 	@dvc version 2>/dev/null | grep -q 's3' && echo "✅ dvc(S3)" || echo "❌ dvc(S3 지원) 없음 — 'brew install dvc'"
-	@aws sts get-caller-identity --profile nursemate-dvc >/dev/null 2>&1 && echo "✅ AWS 프로필 nursemate-dvc" || echo "❌ AWS 프로필 nursemate-dvc 인증 실패 — 'aws configure --profile nursemate-dvc'(키는 영빈)"
+	@aws sts get-caller-identity --profile nursemate-dvc --query Account --output text 2>/dev/null | grep -qx 191637460753 && echo "✅ AWS 프로필 nursemate-dvc (새 계정)" || echo "❌ AWS 프로필 nursemate-dvc 가 새 계정(191637460753) 키가 아님 — 'aws configure --profile nursemate-dvc'(키는 영빈)"
 	@test -n "$(DEVELOPMENT_TEAM)" && echo "✅ DEVELOPMENT_TEAM=$(DEVELOPMENT_TEAM)" || echo "❌ DEVELOPMENT_TEAM 못 읽음"
 
 ## 유닛 테스트 (구 ci.yml)
@@ -60,7 +60,7 @@ test: secrets generate
 verify: secrets generate
 	bundle exec fastlane verify_signing
 
-## 내부 TestFlight 배포 (구 cd-beta) — dev Firebase·dev 서버·INTERNAL
+## 내부 TestFlight 배포 (구 cd-beta) — 운영 서버·운영 Firebase·INTERNAL(지표·원본 업로드 OFF)
 beta: secrets generate
 	bundle exec fastlane beta_internal
 

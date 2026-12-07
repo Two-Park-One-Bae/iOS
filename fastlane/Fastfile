@@ -6,7 +6,6 @@ API_KEY_RAW_PATH = "/tmp/AuthKey_raw.p8"
 # 레인이 쓰는 Firebase 구성(= Projects/App/Firebase/<값>/GoogleService-Info.plist).
 # 빌드(xcargs FIREBASE_ENV)와 dSYM 업로드 대상(gsp_path)이 반드시 같은 값을 봐야 한다 —
 # 어긋나면 크래시는 한쪽 프로젝트로 오는데 심볼은 다른 쪽에 올라가 심볼화가 조용히 깨진다.
-FIREBASE_ENV_DEV = "Debug".freeze
 FIREBASE_ENV_PROD = "Release".freeze
 
 # App Store Connect 에서 심사에 들어가 번호를 바꿀 수 없는 버전 상태.
@@ -293,8 +292,8 @@ platform :ios do
   desc "[검증용] 업로드 없이 자동 서명 아카이브만 만든다 — 서명 체인 확인"
   lane :verify_signing do
     build_appstore(
-      firebase_env: FIREBASE_ENV_DEV,
-      extra_xcargs: "SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) INTERNAL' FIREBASE_ANALYTICS_ENABLED=YES BASE_URL='$(BASE_URL_DEBUG)'"
+      firebase_env: FIREBASE_ENV_PROD,
+      extra_xcargs: "SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) INTERNAL' FIREBASE_ANALYTICS_ENABLED=NO"
     )
     UI.success("서명 + 아카이브 성공 — build/ 에 .ipa 생성됨 (업로드는 안 함)")
   end
@@ -324,19 +323,18 @@ platform :ios do
 
     # 내부 TestFlight 빌드에만 INTERNAL 컴파일 조건 주입 → AppEnvironment.isInternal=true
     # → S3 원본업로드 OFF. 버킷이 하나뿐이라 내부 테스트 사진이 학습 데이터셋을 오염시킨다.
-    # Firebase Analytics 는 dev 프로젝트로 수집한다(YES) — 운영 속성과 분리돼 있다.
-    # external/release 레인은 주입 안 함 → 외부 테스터·프로덕션은 prod 로 정상 수집.
+    # external/release 레인은 주입 안 함 → 외부 테스터·프로덕션은 정상 수집.
     #
-    # 서명 때문에 Release 구성으로 빌드하지만 환경은 dev 로 돌린다 —
-    # FIREBASE_ENV=Debug(dev 프로젝트) + BASE_URL(dev 서버). 둘은 항상 같은 편이어야 한다.
-    # App Check 토큰의 aud 는 Firebase 프로젝트에 묶여 있어, 한쪽만 바꾸면 서버가 401 을 낸다.
+    # dev 서버는 새 AWS 계정으로 옮기며 없앴다 — 내부 빌드도 운영 서버 · 운영 Firebase 를 쓴다.
+    # 그래서 Firebase Analytics 는 끈다(NO): 내부 테스트가 운영 지표에 섞이지 않게.
+    # 서버와 Firebase 프로젝트는 항상 같은 편이어야 한다 — App Check 토큰의 aud 가 프로젝트에 묶여 있다.
     build_appstore(
-      firebase_env: FIREBASE_ENV_DEV,
-      extra_xcargs: "SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) INTERNAL' FIREBASE_ANALYTICS_ENABLED=YES BASE_URL='$(BASE_URL_DEBUG)' #{version_xcargs(version)}"
+      firebase_env: FIREBASE_ENV_PROD,
+      extra_xcargs: "SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) INTERNAL' FIREBASE_ANALYTICS_ENABLED=NO #{version_xcargs(version)}"
     )
     built, build = verify_ipa!(version)
 
-    upload_dsyms_to_crashlytics(FIREBASE_ENV_DEV)
+    upload_dsyms_to_crashlytics(FIREBASE_ENV_PROD)
 
     # 내부 그룹에 이 빌드를 직접 배포한다(NM-536).
     # 내부 그룹이 '모든 빌드 자동 배포'면 외부 레인의 prod 빌드까지 받아, 내부 테스터의 QA 가
