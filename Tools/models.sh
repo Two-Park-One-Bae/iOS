@@ -5,7 +5,8 @@
 #   Tools/models.sh check   받은 것이 models.lock 과 맞는지만 본다(네트워크 안 씀). 빌드 단계가 부른다
 #
 # 필요한 것: dvc(S3 지원) · AWS 프로필 nursemate-dvc · ML 레포(private) 를 클론할 수 있는 git 자격증명.
-# 프로필은 AWS_PROFILE 로 바꿀 수 있다.
+# 프로필은 AWS_PROFILE 로 바꿀 수 있다. 키는 새 계정(191637460753) 것이어야 한다 — 옛 계정은 2026-11-30 종료.
+# 버킷(nursemate-ml-models-new)은 models.lock REV 커밋의 ML 레포 .dvc/config 가 정한다.
 #
 # 받은 흔적(stamp)은 .models/ 에 남긴다. mlpackage 안에 쓰지 않는 이유: 번들에 섞여 들어가기 때문이다.
 set -euo pipefail
