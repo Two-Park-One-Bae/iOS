@@ -31,27 +31,11 @@ public final class RemoteConfigService {
         remoteConfig = RemoteConfig.remoteConfig()
 
         let settings = RemoteConfigSettings()
-        // Debug: 즉시 반영(캐시 0). Release: 15분.
-        //
-        // 12시간이었는데 낮췄다. 이 값은 **원격 제어가 얼마나 늦게 먹히는가**를 그대로 정한다 —
-        // 실시간 리스너는 앱이 포그라운드일 때만 연결이 살아 있어(Firebase 설계) 백그라운드에
-        // 있던 사용자는 복귀 시 fetch 에 의존하는데, 그게 12시간 막혀 있으면 점검 모드가
-        // 사실상 안 듣는다. 급할 때 쓰려고 둔 장치가 급할 때 안 되는 값이었다.
-        //
-        // 15분이면 리스너가 놓쳐도 그 안에 반영된다. Remote Config 는 호출 비용이 없고
-        // 포그라운드 복귀마다 최대 4회/시간 수준이라 부담도 없다.
+        // 간격을 따로 주지 않는 fetch 의 기본 캐시. Debug 는 0, Release 는 Firebase 권장값(12시간).
+        // 점검 모드·강제 업데이트 반영은 이 값에 기대지 않는다 — `fetchAndActivate()` 가 `gateCacheSeconds` 로 읽는다.
         #if DEBUG
         settings.minimumFetchInterval = 0
         #else
-        // Firebase 권장 프로덕션 값. 짧게 잡는 건 문서상 **개발용**이고, 낮은 값으로 배포하면
-        // 시간당 서버 쿼터에 걸린다.
-        //
-        // 이 간격보다 빨리 반영되는 경로는 실시간 리스너뿐이다 — 그건 만료를 보지 않는다.
-        // 다만 리스너는 보장 장치가 아니므로(`startListening` 주석), **점검 모드가 최대 12시간
-        // 늦게 걸릴 수 있다**는 뜻이 된다.
-        //
-        // 그 지연이 문제가 되면 이 값을 낮추는 것보다 **백엔드가 점검 시 503 + `MAINTENANCE_MODE`
-        // 를 내려주고 앱이 그걸 받아 게이트를 띄우는** 편이 낫다. 즉시 반영되고 추가 요청이 없다.
         settings.minimumFetchInterval = 43_200
         #endif
         remoteConfig.configSettings = settings
@@ -65,13 +49,21 @@ public final class RemoteConfigService {
         ])
     }
 
+    /// 앱 시작·포그라운드 복귀 때 이보다 오래된 값은 서버에서 다시 읽는다.
+    ///
+    /// 12시간 캐시에 막혀 11/29 점검 때 점검 화면이 뜨지 않았다(실시간 리스너는 보장되지 않는다).
+    /// 0 이 아닌 이유: 알림 센터를 내렸다 올리기만 해도 활성화가 반복된다. 서버가 요청을 제한하면 SDK 가 물러나고 기존 값이 남는다.
+    private static let gateCacheSeconds: TimeInterval = 10
+
     /// 서버에서 최신 값을 받아 활성화한다. 실패해도 기존(또는 기본) 값이 유지된다.
-    /// - Returns: 새 값이 적용됐으면 `true`.
+    /// - Returns: 서버 값 확인과 활성화가 오류 없이 끝났으면 `true`.
     @discardableResult
     public func fetchAndActivate() async -> Bool {
         do {
-            let status = try await remoteConfig.fetchAndActivate()
-            return status == .successFetchedFromRemote || status == .successUsingPreFetchedData
+            let status = try await remoteConfig.fetch(withExpirationDuration: Self.gateCacheSeconds)
+            guard status == .success else { return false }
+            try await remoteConfig.activate()
+            return true
         } catch {
             FirebaseService.recordError(error)
             return false
