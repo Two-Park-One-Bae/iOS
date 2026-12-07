@@ -58,7 +58,7 @@ public enum AppCheckService {
             // 내부 TestFlight(INTERNAL)는 콘솔 로그를 볼 수 없어 위 print 가 닿지 않는다.
             // 토큰 미발급과 서버측 거절은 둘 다 401 로만 보여 앱에서 구분이 안 되므로,
             // 발급 실패를 Crashlytics 비치명적으로 남겨 원인을 가른다.
-            // (Crashlytics 는 내부 빌드에서도 유지되고 dev 프로젝트로 분리돼 있어 운영 지표와 섞이지 않는다)
+            // (Crashlytics 는 내부 빌드에서도 유지된다)
             if await FailureReportGate.shared.claim() {
                 FirebaseService.log("AppCheck 토큰 발급 실패 — provider: \(providerKind)")
                 FirebaseService.recordError(error)
