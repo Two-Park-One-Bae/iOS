@@ -10,5 +10,5 @@ REV=1232f52ee975bced24b55ca64a20ed61ebf2e3b8
 
 # <ML 레포 안 경로>                                                          <이 레포 안 목적지>
 models/seg/20260610-rfdetr-seg-small/rfdetr_seg_small_fp32.mlpackage   Projects/Modules/SegmentationKit/Sources/rfdetr_seg_small_fp32.mlpackage
-models/imprint/20260907-crnn-ep60-s1/Reader_s1_b24_keepmatmul.mlpackage  Projects/Modules/ImprintKit/Sources/Reader_s1_b24_keepmatmul.mlpackage
+models/imprint/20261105-crnn-tpsband-pseudob6-s4/ImprintBand_s4_b24_keepgeo.mlpackage  Projects/Modules/ImprintKit/Sources/ImprintBand_s4_b24_keepgeo.mlpackage
 models/mark/20260925-convnext-species/Mark_b8_fp16.mlpackage              Projects/Modules/MarkKit/Sources/Mark_b8_fp16.mlpackage
