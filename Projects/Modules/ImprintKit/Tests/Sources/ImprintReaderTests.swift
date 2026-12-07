@@ -1,7 +1,7 @@
 import XCTest
 @testable import ImprintKit
 
-/// 각인 판독 답 규칙 (NM-459) — 정본 `models/imprint/20260907-crnn-ep60-s1/infer.py` `read_one`.
+/// 각인 판독 답 규칙 (NM-459 · NM-656) — 정본 `models/imprint/20261105-crnn-tpsband-pseudob6-s4/infer.py` `decide`.
 final class ImprintReaderTests: XCTestCase {
 
     // MARK: - 답 규칙
@@ -27,6 +27,35 @@ final class ImprintReaderTests: XCTestCase {
         XCTAssertNil(ImprintReader.answer(from: []).sure)
         let silent = ImprintReader.Candidate(chars: [], pair: "", score: 0)
         XCTAssertNil(ImprintReader.answer(from: [silent]).sure)
+    }
+
+    func test_확신도_차이가_반올림_아래여도_더_높은_후보를_고른다() {
+        let first = ImprintReader.Candidate(chars: [("A", 0.99991), ("X", 0.99991)], pair: "AX", score: 0.99991)
+        let second = ImprintReader.Candidate(chars: [("B", 0.99992), ("Y", 0.99992)], pair: "BY", score: 0.99992)
+        XCTAssertEqual(ImprintReader.answer(from: [first, second]).sure, "BY")
+    }
+
+    // MARK: - 한 글자 경로
+
+    private func single(_ letter: Character, _ p: Double = 0.99) -> ImprintReader.Candidate {
+        ImprintReader.Candidate(chars: [(letter, p)], pair: "", score: 0)
+    }
+
+    func test_같은_한_글자를_세_후보가_확신하면_답한다() {
+        XCTAssertNil(ImprintReader.answer(from: [single("S"), single("S")]).sure)
+        XCTAssertEqual(ImprintReader.answer(from: [single("S"), single("S"), single("S")]).sure, "S")
+        XCTAssertNil(ImprintReader.answer(from: [single("S"), single("S"), single("S", 0.94)]).sure)
+    }
+
+    func test_한_글자_후보는_가장_많은_글자를_고르고_동수면_먼저_나온_글자다() {
+        let s = single("S"), t = single("T")
+        XCTAssertEqual(ImprintReader.answer(from: [s, t, t, s, t, s, t]).sure, "T")
+        XCTAssertEqual(ImprintReader.answer(from: [s, t, t, t, s, s]).sure, "S")
+    }
+
+    func test_두_글자_답이_있으면_한_글자_경로를_쓰지_않는다() {
+        let pair = ImprintReader.Candidate(chars: [("A", 0.99), ("X", 0.99)], pair: "AX", score: 0.99)
+        XCTAssertEqual(ImprintReader.answer(from: [single("S"), single("S"), single("S"), pair]).sure, "AX")
     }
 
     // MARK: - 레인

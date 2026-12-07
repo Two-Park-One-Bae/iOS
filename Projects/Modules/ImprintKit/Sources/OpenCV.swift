@@ -108,6 +108,9 @@ enum OpenCV {
     }
 
     /// OpenCV `ResizeArea_Invoker` — 가로 가중합을 행마다 float 로 만든 뒤 세로로 누적한다(순서까지 같게).
+    ///
+    /// **가로 누적만 FMA 다** — arm64 cv2 가 그렇게 빌드돼 있다. 곱하고 더하기를 나누면 128 축소에서 골든셋 2,356면 중
+    /// 41면이 화소 하나씩 어긋나고, 세로까지 FMA 로 하면 43면이 어긋난다. 가로만 하면 0 이다 (NM-656).
     private static func resizeAreaGeneral(_ src: GrayImage, width dw: Int, height dh: Int) -> GrayImage {
         let xTab = areaTab(source: src.width, destination: dw, scale: Double(src.width) / Double(dw))
         let yTab = areaTab(source: src.height, destination: dh, scale: Double(src.height) / Double(dh))
@@ -126,7 +129,7 @@ enum OpenCV {
             for entry in yTab {
                 for x in 0..<dw { buffer[x] = 0 }
                 let row = entry.src * src.width
-                for t in xTab { buffer[t.dst] += Float(s[row + t.src]) * t.alpha }
+                for t in xTab { buffer[t.dst].addProduct(Float(s[row + t.src]), t.alpha) }
                 if entry.dst != previous {
                     flush(previous)
                     for x in 0..<dw { sum[x] = entry.alpha * buffer[x] }

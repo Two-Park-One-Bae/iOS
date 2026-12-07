@@ -1,23 +1,24 @@
 import CoreML
 import Foundation
 
-/// 한 면의 각인 판독 결과 — 정본 `infer.py` `read_one` 의 반환값.
+/// 한 면의 각인 판독 결과 — 정본 `infer.py` `decide` 의 답.
 public struct ImprintReading: Sendable, Equatable {
     /// **확신 글자.** 후보 좁히기(요청의 `imprint`, 출처 MODEL)에 쓰는 값.
     /// 보류·판독 실패는 nil 이다 — 빈 문자열은 "각인 없는 알약만" 조건이라 모델이 내면 안 된다.
     public let sure: String?
-    /// 고른 후보의 확신하는 연속 두 글자와 그 확신도(`best_pair`, 소수 넷째 자리 반올림).
+    /// 고른 후보의 확신하는 연속 두 글자와 그 확신도(`best_pair`).
     public let pair: String
     public let score: Double
     /// 고른 후보의 전체 판독문.
     public let text: String
 }
 
-/// 각인 판독기 — 정본 `models/imprint/20260907-crnn-ep60-s1/infer.py` 를 그대로 옮겼다.
+/// 각인 판독기 — 정본 `models/imprint/20261105-crnn-tpsband-pseudob6-s4/infer.py` 를 그대로 옮겼다.
 ///
 /// ```
-/// 크롭 → 흑백 → 128 정사각 → 확대 6배율 × 회전 24방향 = 144뷰 → CLAHE → CRNN(배치 24) → CTC 그리디
+/// 크롭 → 흑백 → 128 정사각 → 확대 6배율 × 회전 24방향 = 144뷰 → CLAHE → 띠 정류 CRNN(배치 24) → CTC 그리디
 ///      → best_pair 최대 후보 → 확신도 0.90 이상이면 확률 0.95 이상 글자 = 확신 글자
+///      → 답이 없으면 한 글자 경로(같은 한 글자를 세 화면 이상이 확신)
 /// ```
 ///
 /// **연산 장치 두 레인에 나눠 돈다(ANE + CPU).** GPU 는 쓰지 않는다(`ImprintReaderModel` 참고).
@@ -31,9 +32,9 @@ public final class ImprintReader: @unchecked Sendable {
     /// 확신 글자 임계 — 글자 확률(소수 셋째 자리 반올림) 이 이상.
     public static let sureThreshold = 0.95
     /// 채택 조건 — 고른 후보의 best_pair 확신도가 이 미만이면 확신 글자를 내지 않는다.
-    /// 정본은 0.949(감사셋 정밀도 90% 지점)인데, 감사셋 347면에서 0.90 까지 내려도 늘어난 16면 중 15면이 맞아
-    /// 정밀도가 그대로(92.1% → 92.2%)라 낮췄다.
     public static let acceptThreshold = 0.90
+    /// 한 글자 경로 — 같은 한 글자를 확신한 후보가 이만큼은 있어야 답한다.
+    static let singleLetterMinViews = 3
 
     static let charset = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
@@ -103,7 +104,7 @@ public final class ImprintReader: @unchecked Sendable {
     struct Candidate {
         let chars: [(Character, Double)]   // 글자별 확률(반올림 전)
         let pair: String
-        let score: Double                  // best_pair (소수 넷째 자리 반올림 — 정렬·채택에 쓰는 값)
+        let score: Double                  // best_pair — 정렬·채택에 쓴다. 반올림하면 1등 후보가 바뀐다
         var text: String { String(chars.map(\.0)) }
     }
 
@@ -118,7 +119,8 @@ public final class ImprintReader: @unchecked Sendable {
             tensor.withUnsafeBufferPointer { pointer.advanced(by: b * side * side).update(from: $0.baseAddress!, count: side * side) }
         }
         let output = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(multiArray: input)]))
-        guard let name = output.featureNames.first, let logits = output.featureValue(for: name)?.multiArrayValue else {
+        // 출력이 셋(logits · p180 · band)이라 이름으로 꺼낸다.
+        guard let logits = output.featureValue(for: "logits")?.multiArrayValue else {
             throw ImprintReaderModelError.missingOutput
         }
         return (0..<batch).map { decode(logits, batchIndex: $0) }
@@ -144,7 +146,7 @@ public final class ImprintReader: @unchecked Sendable {
             previous = best
         }
         let (pair, score) = bestPair(chars)
-        return Candidate(chars: chars, pair: pair, score: round(score, digits: 4))
+        return Candidate(chars: chars, pair: pair, score: score)
     }
 
     /// `best_pair` — 인접 두 글자 확률 중 **낮은 쪽이 가장 높은** 창. 반올림 전 확률로 고른다.
@@ -158,17 +160,38 @@ public final class ImprintReader: @unchecked Sendable {
         return (best, score)
     }
 
-    /// `read_one` — 144개 후보 중 확신도 최대(동점이면 앞 후보, 파이썬 안정 정렬)를 고르고 채택 조건을 건다.
+    /// 확신 글자 — 정본은 글자 확률을 소수 셋째 자리로 반올림한 값으로 임계를 비교한다(0.9496 → 0.950 통과).
+    static func sureText(_ candidate: Candidate) -> String {
+        String(candidate.chars.filter { round($0.1, digits: 3) >= sureThreshold }.map(\.0))
+    }
+
+    /// `decide` — 확신도 최대 후보(동점이면 앞 후보)가 채택 조건을 넘으면 그 확신 글자, 아니면 한 글자 경로.
     static func answer(from candidates: [Candidate]) -> ImprintReading {
         guard var best = candidates.first else { return ImprintReading(sure: nil, pair: "", score: 0, text: "") }
         for candidate in candidates.dropFirst() where candidate.score > best.score { best = candidate }
         var sure: String?
         if best.score >= acceptThreshold {
-            // 정본은 글자 확률을 소수 셋째 자리로 반올림해 둔 값으로 임계를 비교한다(0.9496 → 0.950 통과).
-            let text = String(best.chars.filter { round($0.1, digits: 3) >= sureThreshold }.map(\.0))
+            let text = sureText(best)
             sure = text.isEmpty ? nil : text
         }
-        return ImprintReading(sure: sure, pair: best.pair, score: best.score, text: best.text)
+        return ImprintReading(sure: sure ?? singleLetter(from: candidates), pair: best.pair, score: best.score, text: best.text)
+    }
+
+    /// 한 글자 경로 — best_pair 는 두 글자 쌍이라 한 글자 각인에는 답을 못 낸다. 확신 글자가 정확히 한 자인
+    /// 후보들 중 가장 많이 나온 글자(동수면 먼저 나온 글자)가 세 후보 이상이면 그 글자를 낸다.
+    private static func singleLetter(from candidates: [Candidate]) -> String? {
+        var order: [String] = [], count: [String: Int] = [:], top: [String: Double] = [:]
+        for candidate in candidates {
+            let text = sureText(candidate)
+            guard text.count == 1 else { continue }
+            if count[text] == nil { order.append(text) }
+            count[text, default: 0] += 1
+            top[text] = max(top[text] ?? 0, candidate.chars.map(\.1).max() ?? 0)
+        }
+        guard var pick = order.first else { return nil }
+        for text in order.dropFirst() where count[text, default: 0] > count[pick, default: 0] { pick = text }
+        guard count[pick, default: 0] >= singleLetterMinViews, top[pick, default: 0] >= sureThreshold else { return nil }
+        return pick
     }
 
     /// 파이썬 `round(x, n)` — 짝수 반올림.
