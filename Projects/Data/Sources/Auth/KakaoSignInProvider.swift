@@ -58,7 +58,7 @@ struct KakaoSignInProvider: SocialSignInProviding {
     private func authorize() async throws -> String {
         if UserApi.isKakaoTalkLoginAvailable() {
             do {
-                return try await login { UserApi.shared.loginWithKakaoTalk(completion: $0) }
+                return try await loginWithKakaoTalk()
             } catch AuthError.cancelled {
                 // 사용자가 직접 취소한 것 — 폴백으로 창을 한 번 더 띄우지 않는다.
                 throw AuthError.cancelled
@@ -129,10 +129,75 @@ struct KakaoSignInProvider: SocialSignInProviding {
         }
     }
 
+    /// 카카오톡 앱 전환 로그인. 사용자가 카카오톡에서 로그인을 마치지 않고 앱으로 직접 돌아오면
+    /// SDK 가 completion 을 부르지 않아 로딩이 끝나지 않는다 — 그 경우를 취소로 끝낸다.
+    @MainActor
+    private func loginWithKakaoTalk() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            let attempt = KakaoTalkLoginAttempt(continuation)
+            UserApi.shared.loginWithKakaoTalk { token, error in
+                if let error {
+                    attempt.finish(.failure(Self.mapSDKError(error)))
+                } else if let token {
+                    attempt.finish(.success(token.accessToken))
+                } else {
+                    attempt.finish(.failure(AuthError.unknown))
+                }
+            }
+        }
+    }
+
     /// 카카오 SDK 의 "사용자가 취소함" 만 골라낸다 — 나머지는 일반 오류로 안내한다.
     private static func mapSDKError(_ error: Error) -> AuthError {
         guard let sdkError = error as? SdkError, sdkError.isClientFailed else { return .unknown }
         if case .Cancelled = sdkError.getClientError().reason { return .cancelled }
         return .unknown
+    }
+}
+
+/// 카카오톡 앱 전환 로그인 한 번.
+///
+/// 앱이 백그라운드에 갔다가 돌아왔는데 카카오 로그인 URL 이 오지 않으면 취소로 본다.
+/// URL 이 왔으면 SDK 가 토큰을 받는 중이므로 completion 을 그대로 기다린다.
+@MainActor
+private final class KakaoTalkLoginAttempt {
+    /// 복귀 URL 은 앱이 활성화되기 전후로 온다 — 그 순서 차이를 덮는 여유.
+    private static let returnGrace: Duration = .seconds(1)
+
+    private var continuation: CheckedContinuation<String, Error>?
+    private var observers: [NSObjectProtocol] = []
+    private var leftApp = false
+    private let urlCountAtStart = SocialLoginSDK.kakaoLoginURLCount
+
+    init(_ continuation: CheckedContinuation<String, Error>) {
+        self.continuation = continuation
+        let center = NotificationCenter.default
+        // 끝날 때(finish) 옵저버를 떼므로 self 를 강하게 잡는다 — SDK 가 completion 을 버려도 살아 있어야 한다.
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.leftApp = true }
+        })
+        observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { self.appReturned() }
+        })
+    }
+
+    private func appReturned() {
+        // 알림 센터처럼 잠깐 비활성화됐다 돌아온 것은 세지 않는다.
+        guard leftApp, continuation != nil else { return }
+        leftApp = false
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.returnGrace)
+            guard SocialLoginSDK.kakaoLoginURLCount == urlCountAtStart else { return }
+            finish(.failure(AuthError.cancelled))
+        }
+    }
+
+    /// 한 번만 끝낸다 — 취소로 끝낸 뒤 SDK 가 뒤늦게 completion 을 불러도 무시한다.
+    func finish(_ result: Result<String, Error>) {
+        guard let continuation else { return }
+        self.continuation = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        continuation.resume(with: result)
     }
 }
