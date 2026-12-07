@@ -32,10 +32,14 @@ public enum SocialLoginSDK {
     @MainActor
     public static func handle(url: URL) -> Bool {
         if AuthApi.isKakaoTalkLoginUrl(url) {
+            kakaoLoginURLCount += 1
             return AuthController.handleOpenUrl(url: url)
         }
         return GoogleSignInService.handle(url: url)
     }
+
+    /// 카카오톡에서 돌아온 로그인 URL 을 받은 횟수. `KakaoSignInProvider` 가 "URL 없이 돌아왔다"를 가릴 때 본다.
+    @MainActor static private(set) var kakaoLoginURLCount = 0
 
     // MARK: - Private
 
